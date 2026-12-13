@@ -1,0 +1,297 @@
+from fastapi import FastAPI, HTTPException
+import subprocess
+from fastapi.responses import Response
+from pydantic import BaseModel
+from prometheus_client import Counter, Gauge, generate_latest, CONTENT_TYPE_LATEST
+
+from ai.ollama_client import (
+    analyze_incident,
+    recommend_recovery_action
+)
+
+from incident_history import save_incident, get_incidents
+
+from recovery_approval import (
+    create_recovery_request,
+    get_recovery_requests,
+    update_recovery_request
+)
+
+app = FastAPI(
+    title="Intelligent DevOps AI Platform",
+    description="AI-powered DevOps automation with human-approved recovery",
+    version="1.3.0"
+)
+
+application_healthy = True
+
+incident_counter = Counter(
+    "devops_incidents_total",
+    "Total number of incidents"
+)
+
+application_status = Gauge(
+    "application_health_status",
+    "Application health status"
+)
+
+application_status.set(1)
+
+
+class IncidentRequest(BaseModel):
+    incident: str
+    logs: str = "No application logs provided"
+    metrics: str = "No additional metrics provided"
+
+
+class RecoveryRequest(BaseModel):
+    incident: str
+    proposed_action: str
+
+
+@app.get("/")
+def home():
+    return {
+        "message": "Intelligent DevOps AI Platform",
+        "status": "running",
+        "version": "1.3.0"
+    }
+
+
+@app.get("/health")
+def health():
+    if not application_healthy:
+        raise HTTPException(
+            status_code=503,
+            detail="Application is unhealthy"
+        )
+
+    return {"status": "healthy"}
+
+
+@app.post("/simulate-failure")
+def simulate_failure():
+    global application_healthy
+
+    application_healthy = False
+    application_status.set(0)
+    incident_counter.inc()
+
+    return {"message": "Application failure simulated"}
+
+
+@app.post("/recover")
+def recover():
+    global application_healthy
+
+    application_healthy = True
+    application_status.set(1)
+
+    return {"message": "Application recovered"}
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(
+        generate_latest(),
+        media_type=CONTENT_TYPE_LATEST
+    )
+
+
+@app.post("/ai/analyze")
+def ai_analyze(request: IncidentRequest):
+    incident_data = {
+        "incident": request.incident,
+        "logs": request.logs,
+        "metrics": request.metrics
+    }
+
+    try:
+        result = analyze_incident(incident_data)
+
+        save_incident(incident_data, result)
+
+        return {
+            "status": "analysis_completed",
+            "ai_analysis": result
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error)
+        )
+
+
+@app.post("/ai/recommend-recovery")
+def ai_recovery_recommendation(request: IncidentRequest):
+    incident_data = {
+        "incident": request.incident,
+        "logs": request.logs,
+        "metrics": request.metrics
+    }
+
+    try:
+        recommendation = recommend_recovery_action(incident_data)
+
+        action = recommendation.get("recommended_action")
+
+        if action not in ("restore_application", "no_action"):
+            action = "no_action"
+
+        # Do not create a recovery request if the application is healthy.
+        if application_healthy:
+            action = "no_action"
+
+        recovery_request = None
+
+        if action == "restore_application":
+            recovery_request = create_recovery_request(
+                request.incident,
+                action
+            )
+
+        return {
+            "status": "recommendation_completed",
+            "ai_recommendation": {
+                "recommended_action": action,
+                "reason": recommendation.get("reason")
+            },
+            "recovery_request": recovery_request,
+            "approval_required": recovery_request is not None,
+            "message": (
+                "Recovery request created. Human approval is required."
+                if recovery_request
+                else "No recovery request created."
+            )
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error)
+        )
+
+
+@app.get("/incidents")
+def incident_history():
+    records = get_incidents()
+
+    return {
+        "total_incidents": len(records),
+        "incidents": records
+    }
+
+
+@app.post("/recovery/request")
+def request_recovery(request: RecoveryRequest):
+    try:
+        result = create_recovery_request(
+            request.incident,
+            request.proposed_action
+        )
+
+        return {
+            "message": "Recovery request created",
+            "recovery_request": result
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+
+@app.get("/recovery/requests")
+def list_recovery_requests():
+    records = get_recovery_requests()
+
+    return {
+        "total_requests": len(records),
+        "requests": records
+    }
+
+
+@app.post("/recovery/approve/{request_id}")
+def approve_recovery(request_id: str):
+    records = get_recovery_requests()
+
+    recovery_record = next(
+        (r for r in records if r["request_id"] == request_id),
+        None
+    )
+
+    if recovery_record is None:
+        raise HTTPException(status_code=404, detail="Recovery request not found")
+
+    if recovery_record["status"] != "pending_approval":
+        raise HTTPException(status_code=400, detail="Request already processed")
+
+    if recovery_record["proposed_action"] != "restore_application":
+        raise HTTPException(status_code=400, detail="Unsupported recovery action")
+
+    container_name = "ai-recovery-demo"
+
+    try:
+        subprocess.run(
+            ["docker", "restart", container_name],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True
+        )
+
+        result = subprocess.run(
+            ["docker", "inspect", "--format", "{{.State.Running}}", container_name],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True
+        )
+
+        if result.stdout.strip().lower() != "true":
+            raise RuntimeError("Container is not running after restart")
+
+        update_recovery_request(request_id, "approved")
+
+        return {
+            "message": "Recovery approved and executed",
+            "status": "recovered",
+            "container": container_name,
+            "container_status": "running",
+            "request_id": request_id
+        }
+
+    except subprocess.CalledProcessError as error:
+        raise HTTPException(status_code=503, detail=f"Docker recovery failed: {error.stderr}")
+
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=504, detail="Docker operation timed out")
+
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.post("/recovery/reject/{request_id}")
+def reject_recovery(request_id: str):
+    try:
+        result = update_recovery_request(
+            request_id,
+            "rejected"
+        )
+
+        return {
+            "message": "Recovery request rejected",
+            "status": result["status"],
+            "request_id": request_id
+        }
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )

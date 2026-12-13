@@ -1,0 +1,11 @@
+route:
+  receiver: n8n-webhook
+  group_wait: 5s
+  group_interval: 30s
+  repeat_interval: 1h
+
+receivers:
+  - name: n8n-webhook
+    webhook_configs:
+      - url: "http://host.docker.internal:5679/webhook/99d4dba0-774b-478d-b0cf-00f1386f9746"
+        send_resolved: true

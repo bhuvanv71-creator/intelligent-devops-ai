@@ -1,0 +1,27 @@
+﻿# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets and environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials.json
+
+# Backups and local data
+backups/
+incident-history/
+*.bak
+*.backup
+
+# Local tools and editor files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

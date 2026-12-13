@@ -1,0 +1,11 @@
+groups:
+  - name: devops-alerts
+    rules:
+      - alert: ApplicationDown
+        expr: application_health_status == 0
+        for: 10s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Application is unhealthy"
+          description: "FastAPI application health status is 0."
