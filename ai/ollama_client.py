@@ -88,37 +88,48 @@ STRICT RULES:
 
 def recommend_recovery_action(incident_data):
     """
-    Make a conservative, evidence-based recovery recommendation.
-    Actual recovery still requires human approval.
+    Make conservative, evidence-based recovery recommendations.
+    Actual recovery always requires human approval.
     """
 
     incident = str(incident_data.get("incident", "")).strip()
     logs = str(incident_data.get("logs", "")).lower()
 
-    failure_indicators = (
-    "down",
-    "unhealthy",
-    "unavailable",
-    "failed",
-    "not responding",
-    "health status is 0",
-    "application_health_status = 0"
-)
+    if incident == "ApplicationDown":
+        failure_indicators = (
+            "down",
+            "unhealthy",
+            "unavailable",
+            "failed",
+            "not responding",
+            "health status is 0",
+            "application_health_status = 0"
+        )
 
-    confirmed_failure = (
-        incident == "ApplicationDown"
-        and any(indicator in logs for indicator in failure_indicators)
-    )
+        if any(indicator in logs for indicator in failure_indicators):
+            return {
+                "recommended_action": "restore_application",
+                "reason": (
+                    "The ApplicationDown alert is firing and the supplied "
+                    "incident description indicates an application failure. "
+                    "A controlled recovery is recommended, subject to human approval."
+                )
+            }
 
-    if confirmed_failure:
-        return {
-            "recommended_action": "restore_application",
-            "reason": (
-                "The ApplicationDown alert is firing and the supplied "
-                "incident description indicates an application failure. "
-                "A controlled recovery is recommended, subject to human approval."
-            )
-        }
+    elif incident == "DemoApplicationUnavailable":
+        expected_evidence = (
+            "blackbox exporter cannot reach the nginx application at port 8088"
+        )
+
+        if expected_evidence in logs:
+            return {
+                "recommended_action": "restore_application",
+                "reason": (
+                    "The Blackbox HTTP alert reports that the Nginx application "
+                    "at port 8088 is unreachable. A controlled recovery is "
+                    "recommended, subject to human approval."
+                )
+            }
 
     return {
         "recommended_action": "no_action",

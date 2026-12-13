@@ -42,6 +42,7 @@ class IncidentRequest(BaseModel):
     incident: str
     logs: str = "No application logs provided"
     metrics: str = "No additional metrics provided"
+    alert_status: str = "firing"
 
 
 class RecoveryRequest(BaseModel):
@@ -132,15 +133,22 @@ def ai_recovery_recommendation(request: IncidentRequest):
     }
 
     try:
-        recommendation = recommend_recovery_action(incident_data)
+        if request.alert_status.strip().lower() != "firing":
+            recommendation = {
+                "recommended_action": "no_action",
+                "reason": "The alert is not firing. Recovery is not recommended."
+            }
+        else:
+            recommendation = recommend_recovery_action(incident_data)
 
         action = recommendation.get("recommended_action")
 
         if action not in ("restore_application", "no_action"):
             action = "no_action"
 
-        # Do not create a recovery request if the application is healthy.
-        if application_healthy:
+        # Keep the original health check for simulated ApplicationDown alerts.
+        # Blackbox HTTP alerts monitor a separate application endpoint.
+        if request.incident == "ApplicationDown" and application_healthy:
             action = "no_action"
 
         recovery_request = None

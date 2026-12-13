@@ -14,65 +14,85 @@ This project demonstrates how monitoring tools, workflow automation, local AI in
 
 
 
+It supports application health monitoring through Prometheus metrics and external HTTP availability checks using Blackbox Exporter. Alerts are routed through Alertmanager and n8n to a FastAPI recovery API, where incident evidence is evaluated and recovery requires explicit human approval.
+
+
+
 Architecture
 
 
 
-Application Failure
+&#x20;                Application
 
-&#x20;      |
+&#x20;                     |
 
-&#x20;      v
+&#x20;             +-------+-------+
 
-&#x20;   FastAPI
+&#x20;             |               |
 
-&#x20;      |
+&#x20;             v               v
 
-&#x20;      v
+&#x20;          FastAPI         Nginx Demo
 
-&#x20; Prometheus
+&#x20;             |               |
 
-&#x20;      |
+&#x20;             v               v
 
-&#x20;      v
+&#x20;        Prometheus <--- Blackbox Exporter
 
-&#x20;Alertmanager
+&#x20;             |
 
-&#x20;      |
+&#x20;             v
 
-&#x20;      v
+&#x20;        Alertmanager
 
-&#x20;     n8n
+&#x20;             |
 
-&#x20;      |
+&#x20;             v
 
-&#x20;      v
+&#x20;            n8n
 
-FastAPI Recovery API
+&#x20;             |
 
-&#x20;      |
+&#x20;             v
 
-&#x20;      v
+&#x20;      FastAPI Recovery API
 
-AI-assisted Recommendation
+&#x20;             |
 
-&#x20;      |
+&#x20;             v
 
-&#x20;      v
+&#x20;     AI-assisted Analysis
 
-&#x20; Human Approval
+&#x20;             |
 
-&#x20;      |
+&#x20;             v
 
-&#x20;      v
+&#x20;     Recovery Recommendation
 
-Docker Container Restart
+&#x20;             |
 
-&#x20;      |
+&#x20;             v
 
-&#x20;      v
+&#x20;       Human Approval
 
-Application Verification
+&#x20;             |
+
+&#x20;             v
+
+&#x20;     Docker Container Restart
+
+&#x20;             |
+
+&#x20;             v
+
+&#x20;     HTTP Health Verification
+
+&#x20;             |
+
+&#x20;             v
+
+&#x20;     Prometheus Alert Resolution
 
 
 
@@ -87,6 +107,8 @@ Technology Stack
 \* Docker and Docker Compose
 
 \* Prometheus
+
+\* Blackbox Exporter
 
 \* Alertmanager
 
@@ -104,21 +126,29 @@ Features
 
 \* Application failure simulation
 
+\* FastAPI health metrics
+
 \* Prometheus metrics collection
+
+\* Blackbox HTTP availability monitoring
 
 \* Alertmanager webhook integration
 
-\* n8n production workflow
+\* n8n production webhook workflow
 
 \* Local AI-assisted incident analysis
 
 \* Evidence-based recovery recommendations
+
+\* Firing and resolved alert handling
 
 \* Human approval and rejection endpoints
 
 \* Allowlisted Docker container restart
 
 \* Container status verification
+
+\* Post-recovery HTTP verification
 
 \* Recovery request history
 
@@ -128,39 +158,97 @@ Recovery Workflow
 
 
 
-1\. An application failure is simulated.
+1\. An application failure occurs or is simulated.
 
-2\. Prometheus detects the unhealthy metric.
+2\. Prometheus detects an unhealthy application metric or a failed Blackbox HTTP probe.
 
-3\. Alertmanager sends the alert to n8n.
+3\. Alertmanager sends the alert to the n8n production webhook.
 
-4\. n8n forwards incident information to FastAPI.
+4\. n8n forwards incident information and alert status to FastAPI.
 
-5\. FastAPI evaluates the incident evidence.
+5\. FastAPI evaluates the incident evidence and alert state.
 
 6\. A recovery recommendation is generated.
 
-7\. A pending approval request is created.
+7\. If recovery is recommended, a pending approval request is created.
 
-8\. A human approves or rejects the action.
+8\. A human approves or rejects the proposed action.
 
 9\. On approval, FastAPI restarts the configured Docker container.
 
-10\. Container status and application availability are verified.
+10\. Container status and HTTP availability are verified.
+
+11\. Prometheus detects that the HTTP probe has recovered and the alert becomes inactive.
 
 
 
-Successful Test
+Resolved alerts and unrecognized incidents do not trigger recovery recommendations.
 
 
 
-\* Recovery status: recovered
+Demonstrated End-to-End Test
 
-\* Container: ai-recovery-demo
 
-\* Container status: running
 
-\* Application HTTP response: 200 OK
+A real application outage and human-approved recovery were successfully demonstrated using the Nginx demo container.
+
+
+
+Outage detection
+
+
+
+\* Nginx demo container was intentionally stopped.
+
+\* Blackbox Exporter detected HTTP failure (probe\_success = 0).
+
+\* Prometheus generated the DemoApplicationUnavailable critical alert.
+
+\* Alertmanager forwarded the alert through n8n to FastAPI.
+
+\* FastAPI created a pending human-approval request.
+
+
+
+Recovery
+
+
+
+\* The recovery request was manually approved.
+
+\* FastAPI restarted the configured ai-recovery-demo container.
+
+\* Docker confirmed that the container was running.
+
+\* The application returned HTTP 200.
+
+\* Blackbox Exporter reported probe\_success = 1.
+
+\* Prometheus reported both alert rules as healthy and inactive.
+
+
+
+Verified results
+
+
+
+Check	Result
+
+Outage detection	Successful
+
+Recovery recommendation	Successful
+
+Human approval	Successful
+
+Docker restart	Successful
+
+Container status	Running
+
+HTTP response	200 OK
+
+Blackbox probe	1 (success)
+
+Prometheus alert state	Inactive
 
 
 
@@ -179,6 +267,8 @@ Prerequisites
 \* Ollama
 
 \* Git
+
+\* Prometheus, Alertmanager, Blackbox Exporter and n8n configured for the project
 
 
 
@@ -204,7 +294,7 @@ API documentation: http://localhost:8000/docs
 
 
 
-Install the required Python dependencies before starting the application. The complete dependency and service setup instructions will be added as the project is prepared for fresh installations.
+Install the required Python dependencies before starting the application. Complete dependency and service setup instructions will be added as the project is prepared for fresh installations.
 
 
 
@@ -228,21 +318,21 @@ Current Limitations
 
 
 
-\* Prometheus currently monitors a simulated FastAPI health metric rather than directly monitoring the Nginx container.
+\* This is a local development prototype, not a production-ready multi-tenant platform.
 
 \* Recovery currently targets a configured Docker container.
 
-\* This is a local development prototype, not a production-ready multi-tenant platform.
-
 \* Authentication and role-based access control are not yet implemented.
+
+\* Incident history and approval records are not yet backed by a production-grade persistent database.
+
+\* Production deployment requires additional security, reliability, and scalability work.
 
 
 
 Roadmap
 
 
-
-\* Real Docker container health monitoring
 
 \* Incident monitoring dashboard
 
@@ -256,6 +346,8 @@ Roadmap
 
 \* Automated integration testing
 
+\* Improved container health and recovery policies
+
 \* Production deployment and packaging
 
 
@@ -264,7 +356,7 @@ Project Status
 
 
 
-Working local prototype with a demonstrated production webhook flow and human-approved Docker recovery.
+Working local prototype with demonstrated Blackbox HTTP monitoring, n8n webhook integration, and human-approved Docker recovery.
 
 
 
@@ -272,7 +364,7 @@ Author
 
 
 
-Bhuvan Verma
+Bhovan Verma
 
 
 
