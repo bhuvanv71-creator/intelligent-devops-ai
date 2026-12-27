@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 import subprocess
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -16,6 +16,8 @@ from recovery_approval import (
     get_recovery_requests,
     update_recovery_request
 )
+
+from security.auth import Role, require_role, require_service
 
 app = FastAPI(
     title="Intelligent DevOps AI Platform",
@@ -70,7 +72,7 @@ def health():
     return {"status": "healthy"}
 
 
-@app.post("/simulate-failure")
+@app.post("/simulate-failure", dependencies=[Depends(require_role(Role.ADMIN))])
 def simulate_failure():
     global application_healthy
 
@@ -81,7 +83,7 @@ def simulate_failure():
     return {"message": "Application failure simulated"}
 
 
-@app.post("/recover")
+@app.post("/recover", dependencies=[Depends(require_role(Role.ADMIN))])
 def recover():
     global application_healthy
 
@@ -99,7 +101,7 @@ def metrics():
     )
 
 
-@app.post("/ai/analyze")
+@app.post("/ai/analyze", dependencies=[Depends(require_role(Role.OPERATOR))])
 def ai_analyze(request: IncidentRequest):
     incident_data = {
         "incident": request.incident,
@@ -124,7 +126,7 @@ def ai_analyze(request: IncidentRequest):
         )
 
 
-@app.post("/ai/recommend-recovery")
+@app.post("/ai/recommend-recovery", dependencies=[Depends(require_service)])
 def ai_recovery_recommendation(request: IncidentRequest):
     incident_data = {
         "incident": request.incident,
@@ -181,7 +183,7 @@ def ai_recovery_recommendation(request: IncidentRequest):
         )
 
 
-@app.get("/incidents")
+@app.get("/incidents", dependencies=[Depends(require_role(Role.VIEWER))])
 def incident_history():
     records = get_incidents()
 
@@ -191,7 +193,7 @@ def incident_history():
     }
 
 
-@app.post("/recovery/request")
+@app.post("/recovery/request", dependencies=[Depends(require_role(Role.OPERATOR))])
 def request_recovery(request: RecoveryRequest):
     try:
         result = create_recovery_request(
@@ -211,7 +213,7 @@ def request_recovery(request: RecoveryRequest):
         )
 
 
-@app.get("/recovery/requests")
+@app.get("/recovery/requests", dependencies=[Depends(require_role(Role.VIEWER))])
 def list_recovery_requests():
     records = get_recovery_requests()
 
@@ -222,7 +224,7 @@ def list_recovery_requests():
 
 
 @app.post("/recovery/approve/{request_id}")
-def approve_recovery(request_id: str):
+def approve_recovery(request_id: str, current_role: Role = Depends(require_role(Role.ADMIN))):
     records = get_recovery_requests()
 
     recovery_record = next(
@@ -285,7 +287,7 @@ def approve_recovery(request_id: str):
 
 
 @app.post("/recovery/reject/{request_id}")
-def reject_recovery(request_id: str):
+def reject_recovery(request_id: str, current_role: Role = Depends(require_role(Role.ADMIN))):
     try:
         result = update_recovery_request(
             request_id,
