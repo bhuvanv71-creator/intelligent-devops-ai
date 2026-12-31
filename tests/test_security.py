@@ -56,6 +56,50 @@ def test_ai_analyze_requires_operator_or_higher(monkeypatch):
     assert viewer_response.status_code == 403
 
 
+
+def test_ai_analyze_hides_internal_exception_details(monkeypatch):
+    secret = "SECRET_INTERNAL_DETAIL"
+
+    def fail_analysis(incident_data):
+        raise RuntimeError(secret)
+
+    monkeypatch.setattr(app_module, "analyze_incident", fail_analysis)
+
+    response = client.post(
+        "/ai/analyze",
+        json={"incident": "SecurityTest"},
+        headers=OPERATOR
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "AI analysis is temporarily unavailable"
+    assert secret not in response.text
+
+
+def test_ai_recommendation_hides_internal_exception_details(monkeypatch):
+    secret = "SECRET_INTERNAL_DETAIL"
+
+    def fail_recommendation(incident_data):
+        raise RuntimeError(secret)
+
+    monkeypatch.setattr(
+        app_module,
+        "recommend_recovery_action",
+        fail_recommendation
+    )
+
+    response = client.post(
+        "/ai/recommend-recovery",
+        json={"incident": "SecurityTest"},
+        headers=SERVICE
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "AI recovery recommendation is temporarily unavailable"
+    )
+    assert secret not in response.text
+
 def test_recommend_recovery_requires_service_identity(monkeypatch):
     monkeypatch.setattr(
         app_module,

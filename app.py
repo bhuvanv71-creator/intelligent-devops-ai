@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException, Depends
 import subprocess
+import logging
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ConfigDict
 class IncidentRequest(BaseModel):
@@ -43,6 +44,8 @@ from recovery_approval import (
 
 from security.auth import Role, require_role, require_service
 from security.api_protection import RequestSizeLimitMiddleware, RateLimitMiddleware
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Intelligent DevOps AI Platform",
@@ -136,10 +139,11 @@ def ai_analyze(request: IncidentRequest):
         }
 
     except Exception as error:
+        logger.error("AI incident analysis failed (%s)", type(error).__name__)
         raise HTTPException(
             status_code=503,
-            detail=str(error)
-        )
+            detail="AI analysis is temporarily unavailable"
+        ) from None
 
 
 @app.post("/ai/recommend-recovery", dependencies=[Depends(require_service)])
@@ -193,10 +197,11 @@ def ai_recovery_recommendation(request: IncidentRequest):
         }
 
     except Exception as error:
+        logger.error("AI recovery recommendation failed (%s)", type(error).__name__)
         raise HTTPException(
             status_code=503,
-            detail=str(error)
-        )
+            detail="AI recovery recommendation is temporarily unavailable"
+        ) from None
 
 
 @app.get("/incidents", dependencies=[Depends(require_role(Role.VIEWER))])
@@ -290,13 +295,28 @@ def approve_recovery(request_id: str, current_role: Role = Depends(require_role(
         }
 
     except subprocess.CalledProcessError as error:
-        raise HTTPException(status_code=503, detail=f"Docker recovery failed: {error.stderr}")
+        logger.error(
+            "Docker recovery command failed (exit code %s)",
+            error.returncode
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Recovery execution failed"
+        ) from None
 
     except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=504, detail="Docker operation timed out")
+        logger.warning("Docker recovery operation timed out")
+        raise HTTPException(
+            status_code=504,
+            detail="Recovery operation timed out"
+        ) from None
 
     except RuntimeError as error:
-        raise HTTPException(status_code=503, detail=str(error))
+        logger.error("Docker recovery verification failed (%s)", type(error).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Recovery verification failed"
+        ) from None
 
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
