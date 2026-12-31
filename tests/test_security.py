@@ -106,3 +106,259 @@ def test_rejection_rejects_non_admin():
             headers=headers
         )
         assert response.status_code == 403
+
+
+def test_invalid_api_key_is_rejected():
+    invalid_headers = {"X-API-Key": "invalid-test-key"}
+
+    requests_response = client.get(
+        "/recovery/requests",
+        headers=invalid_headers
+    )
+    incidents_response = client.get(
+        "/incidents",
+        headers=invalid_headers
+    )
+
+    assert requests_response.status_code == 401
+    assert incidents_response.status_code == 401
+
+
+def test_service_identity_cannot_access_human_endpoints():
+    for endpoint in ["/recovery/requests", "/incidents"]:
+        response = client.get(endpoint, headers=SERVICE)
+        assert response.status_code == 403
+
+
+def test_incident_history_response_structure(monkeypatch):
+    mock_records = [
+        {"incident": "SecurityTest", "status": "resolved"}
+    ]
+
+    monkeypatch.setattr(
+        app_module,
+        "get_incidents",
+        lambda: mock_records
+    )
+
+    response = client.get("/incidents", headers=VIEWER)
+
+    assert response.status_code == 200
+    assert response.json()["total_incidents"] == 1
+    assert response.json()["incidents"] == mock_records
+
+
+def test_recovery_history_response_structure(monkeypatch):
+    mock_records = [
+        {
+            "request_id": "mock-request-001",
+            "status": "pending_approval",
+            "proposed_action": "restore_application"
+        }
+    ]
+
+    monkeypatch.setattr(
+        app_module,
+        "get_recovery_requests",
+        lambda: mock_records
+    )
+
+    response = client.get("/recovery/requests", headers=VIEWER)
+
+    assert response.status_code == 200
+    assert response.json()["total_requests"] == 1
+    assert response.json()["requests"] == mock_records
+
+
+def test_operator_can_create_recovery_request_safely(monkeypatch):
+    calls = []
+
+    def mock_create(incident, action):
+        calls.append((incident, action))
+        return {
+            "request_id": "mock-request-002",
+            "incident": incident,
+            "proposed_action": action,
+            "status": "pending_approval"
+        }
+
+    monkeypatch.setattr(
+        app_module,
+        "create_recovery_request",
+        mock_create
+    )
+
+    payload = {
+        "incident": "SecurityTest",
+        "proposed_action": "restore_application"
+    }
+
+    response = client.post(
+        "/recovery/request",
+        json=payload,
+        headers=OPERATOR
+    )
+
+    assert response.status_code == 200
+    assert response.json()["recovery_request"]["status"] == "pending_approval"
+    assert calls == [("SecurityTest", "restore_application")]
+
+
+def test_viewer_cannot_create_recovery_request():
+    payload = {
+        "incident": "SecurityTest",
+        "proposed_action": "restore_application"
+    }
+
+    response = client.post(
+        "/recovery/request",
+        json=payload,
+        headers=VIEWER
+    )
+
+    assert response.status_code == 403
+
+
+def test_invalid_recovery_request_body_is_rejected(monkeypatch):
+    calls = []
+
+    def mock_create(incident, action):
+        calls.append((incident, action))
+        return {}
+
+    monkeypatch.setattr(
+        app_module,
+        "create_recovery_request",
+        mock_create
+    )
+
+    response = client.post(
+        "/recovery/request",
+        json={"incident": "SecurityTest"},
+        headers=OPERATOR
+    )
+
+    assert response.status_code == 422
+    assert calls == []
+
+
+def test_admin_approval_of_missing_request_returns_404(monkeypatch):
+    monkeypatch.setattr(
+        app_module,
+        "get_recovery_requests",
+        lambda: []
+    )
+
+    def docker_must_not_run(*args, **kwargs):
+        raise AssertionError("Docker must not run in this test")
+
+    monkeypatch.setattr(
+        app_module.subprocess,
+        "run",
+        docker_must_not_run
+    )
+
+    response = client.post(
+        "/recovery/approve/mock-missing-request",
+        headers=ADMIN
+    )
+
+    assert response.status_code == 404
+
+
+def test_admin_cannot_approve_processed_request(monkeypatch):
+    monkeypatch.setattr(
+        app_module,
+        "get_recovery_requests",
+        lambda: [{
+            "request_id": "mock-processed",
+            "status": "approved",
+            "proposed_action": "restore_application"
+        }]
+    )
+
+    def docker_must_not_run(*args, **kwargs):
+        raise AssertionError("Docker must not run for processed requests")
+
+    monkeypatch.setattr(
+        app_module.subprocess,
+        "run",
+        docker_must_not_run
+    )
+
+    response = client.post(
+        "/recovery/approve/mock-processed",
+        headers=ADMIN
+    )
+
+    assert response.status_code == 400
+
+
+def test_admin_cannot_approve_unsupported_action(monkeypatch):
+    monkeypatch.setattr(
+        app_module,
+        "get_recovery_requests",
+        lambda: [{
+            "request_id": "mock-unsupported",
+            "status": "pending_approval",
+            "proposed_action": "delete_database"
+        }]
+    )
+
+    def docker_must_not_run(*args, **kwargs):
+        raise AssertionError("Docker must not run for unsupported actions")
+
+    monkeypatch.setattr(
+        app_module.subprocess,
+        "run",
+        docker_must_not_run
+    )
+
+    response = client.post(
+        "/recovery/approve/mock-unsupported",
+        headers=ADMIN
+    )
+
+    assert response.status_code == 400
+
+
+def test_admin_rejection_of_missing_request_returns_400(monkeypatch):
+    def mock_update(request_id, status):
+        raise ValueError("Mock recovery request not found")
+
+    monkeypatch.setattr(
+        app_module,
+        "update_recovery_request",
+        mock_update
+    )
+
+    response = client.post(
+        "/recovery/reject/mock-missing-request",
+        headers=ADMIN
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Mock recovery request not found"
+
+
+def test_admin_can_reject_request_safely(monkeypatch):
+    calls = []
+
+    def mock_update(request_id, status):
+        calls.append((request_id, status))
+        return {"status": "rejected"}
+
+    monkeypatch.setattr(
+        app_module,
+        "update_recovery_request",
+        mock_update
+    )
+
+    response = client.post(
+        "/recovery/reject/mock-pending-request",
+        headers=ADMIN
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "rejected"
+    assert calls == [("mock-pending-request", "rejected")]
