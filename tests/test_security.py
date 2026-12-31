@@ -435,3 +435,184 @@ def test_recovery_action_length_is_limited():
         headers=OPERATOR
     )
     assert response.status_code == 422
+import asyncio
+
+from starlette.responses import Response
+from security.api_protection import RequestSizeLimitMiddleware, RateLimitMiddleware
+
+
+def test_oversized_request_is_rejected():
+    response = client.post(
+        "/ai/analyze",
+        content=b"A" * (1_048_577),
+        headers=OPERATOR
+    )
+
+    assert response.status_code == 413
+    assert "1 MB limit" in response.json()["detail"]
+
+
+def test_chunked_oversized_request_without_content_length_is_rejected():
+    async def run_test():
+        response_messages = []
+        request_body = b"A" * (1_048_577)
+        receive_count = 0
+        downstream_called = False
+
+        async def receive():
+            nonlocal receive_count
+            receive_count += 1
+
+            return {
+                "type": "http.request",
+                "body": request_body if receive_count == 1 else b"",
+                "more_body": False
+            }
+
+        async def send(message):
+            response_messages.append(message)
+
+        async def downstream(scope, receive, send):
+            nonlocal downstream_called
+            downstream_called = True
+
+        middleware = RequestSizeLimitMiddleware(downstream)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/ai/analyze",
+            "raw_path": b"/ai/analyze",
+            "query_string": b"",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80)
+        }
+
+        await middleware(scope, receive, send)
+
+        status_messages = [
+            message for message in response_messages
+            if message["type"] == "http.response.start"
+        ]
+
+        assert status_messages[0]["status"] == 413
+        assert downstream_called is False
+
+    asyncio.run(run_test())
+
+
+async def run_rate_limit_request(middleware, path, client_ip):
+    messages = []
+
+    async def receive():
+        return {
+            "type": "http.request",
+            "body": b"",
+            "more_body": False
+        }
+
+    async def send(message):
+        messages.append(message)
+
+    async def downstream(scope, receive, send):
+        response = Response(status_code=204)
+        await response(scope, receive, send)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [],
+        "client": (client_ip, 12345),
+        "server": ("testserver", 80)
+    }
+
+    await middleware(scope, receive, send)
+
+    start = next(
+        message for message in messages
+        if message["type"] == "http.response.start"
+    )
+
+    return start["status"], dict(start.get("headers", []))
+
+
+def test_rate_limit_blocks_excess_requests():
+    async def run_test():
+        async def downstream(scope, receive, send):
+            response = Response(status_code=204)
+            await response(scope, receive, send)
+
+        middleware = RateLimitMiddleware(downstream)
+
+        for _ in range(120):
+            status, _ = await run_rate_limit_request(
+                middleware, "/test", "192.0.2.1"
+            )
+            assert status == 204
+
+        status, headers = await run_rate_limit_request(
+            middleware, "/test", "192.0.2.1"
+        )
+
+        assert status == 429
+        assert b"retry-after" in headers
+        assert int(headers[b"retry-after"]) > 0
+
+    asyncio.run(run_test())
+
+
+def test_rate_limit_is_independent_per_client_ip():
+    async def run_test():
+        async def downstream(scope, receive, send):
+            response = Response(status_code=204)
+            await response(scope, receive, send)
+
+        middleware = RateLimitMiddleware(downstream)
+
+        for _ in range(120):
+            status, _ = await run_rate_limit_request(
+                middleware, "/test", "192.0.2.1"
+            )
+            assert status == 204
+
+        status, _ = await run_rate_limit_request(
+            middleware, "/test", "192.0.2.2"
+        )
+
+        assert status == 204
+
+    asyncio.run(run_test())
+
+
+def test_health_endpoint_is_exempt_from_rate_limiting():
+    async def run_test():
+        async def downstream(scope, receive, send):
+            response = Response(status_code=204)
+            await response(scope, receive, send)
+
+        middleware = RateLimitMiddleware(downstream)
+
+        for _ in range(130):
+            status, _ = await run_rate_limit_request(
+                middleware, "/health", "192.0.2.3"
+            )
+            assert status == 204
+
+        assert "192.0.2.3" not in middleware.clients
+
+        status, _ = await run_rate_limit_request(
+            middleware, "/test", "192.0.2.3"
+        )
+        assert status == 204
+
+    asyncio.run(run_test())

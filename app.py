@@ -42,12 +42,16 @@ from recovery_approval import (
 )
 
 from security.auth import Role, require_role, require_service
+from security.api_protection import RequestSizeLimitMiddleware, RateLimitMiddleware
 
 app = FastAPI(
     title="Intelligent DevOps AI Platform",
     description="AI-powered DevOps automation with human-approved recovery",
     version="1.3.0"
 )
+
+app.add_middleware(RequestSizeLimitMiddleware)
+app.add_middleware(RateLimitMiddleware)
 
 application_healthy = True
 
