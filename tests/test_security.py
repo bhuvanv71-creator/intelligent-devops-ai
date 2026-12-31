@@ -219,28 +219,20 @@ def test_viewer_cannot_create_recovery_request():
     assert response.status_code == 403
 
 
-def test_invalid_recovery_request_body_is_rejected(monkeypatch):
-    calls = []
-
-    def mock_create(incident, action):
-        calls.append((incident, action))
-        return {}
-
-    monkeypatch.setattr(
-        app_module,
-        "create_recovery_request",
-        mock_create
-    )
+def test_unsupported_recovery_action_is_rejected():
+    payload = {
+        "incident": "SecurityTest",
+        "proposed_action": "delete_database"
+    }
 
     response = client.post(
         "/recovery/request",
-        json={"incident": "SecurityTest"},
+        json=payload,
         headers=OPERATOR
     )
 
-    assert response.status_code == 422
-    assert calls == []
-
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Unsupported recovery action"
 
 def test_admin_approval_of_missing_request_returns_404(monkeypatch):
     monkeypatch.setattr(
@@ -362,3 +354,26 @@ def test_admin_can_reject_request_safely(monkeypatch):
     assert response.status_code == 200
     assert response.json()["status"] == "rejected"
     assert calls == [("mock-pending-request", "rejected")]
+
+
+def test_invalid_recovery_request_body_is_rejected(monkeypatch):
+    calls = []
+
+    def mock_create(incident, action):
+        calls.append((incident, action))
+        return {}
+
+    monkeypatch.setattr(
+        app_module,
+        "create_recovery_request",
+        mock_create
+    )
+
+    response = client.post(
+        "/recovery/request",
+        json={"incident": "SecurityTest"},
+        headers=OPERATOR
+    )
+
+    assert response.status_code == 422
+    assert calls == []
