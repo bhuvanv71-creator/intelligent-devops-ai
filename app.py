@@ -1,7 +1,31 @@
 from fastapi import FastAPI, HTTPException, Depends
 import subprocess
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ConfigDict
+class IncidentRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    incident: str = Field(min_length=1, max_length=200)
+    logs: str = Field(
+        default="No application logs provided",
+        max_length=10000
+    )
+    metrics: str = Field(
+        default="No additional metrics provided",
+        max_length=5000
+    )
+    alert_status: str = Field(
+        default="firing",
+        min_length=1,
+        max_length=30
+    )
+
+
+class RecoveryRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    incident: str = Field(min_length=1, max_length=200)
+    proposed_action: str = Field(min_length=1, max_length=100)
 from prometheus_client import Counter, Gauge, generate_latest, CONTENT_TYPE_LATEST
 
 from ai.ollama_client import (
@@ -38,18 +62,6 @@ application_status = Gauge(
 )
 
 application_status.set(1)
-
-
-class IncidentRequest(BaseModel):
-    incident: str
-    logs: str = "No application logs provided"
-    metrics: str = "No additional metrics provided"
-    alert_status: str = "firing"
-
-
-class RecoveryRequest(BaseModel):
-    incident: str
-    proposed_action: str
 
 
 @app.get("/")

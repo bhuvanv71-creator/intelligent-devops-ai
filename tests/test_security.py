@@ -1,4 +1,4 @@
-﻿import os
+import os
 
 # Dummy credentials are used only inside the test process.
 os.environ["ADMIN_API_KEY"] = "test-admin-key"
@@ -377,3 +377,61 @@ def test_invalid_recovery_request_body_is_rejected(monkeypatch):
 
     assert response.status_code == 422
     assert calls == []
+
+# Phase 3.2: API input validation tests
+
+def test_incident_name_cannot_be_empty():
+    response = client.post(
+        "/ai/analyze",
+        json={"incident": "   "},
+        headers=OPERATOR
+    )
+    assert response.status_code == 422
+
+
+def test_incident_name_length_is_limited():
+    response = client.post(
+        "/ai/analyze",
+        json={"incident": "A" * 201},
+        headers=OPERATOR
+    )
+    assert response.status_code == 422
+
+
+def test_logs_length_is_limited():
+    response = client.post(
+        "/ai/analyze",
+        json={"incident": "SecurityTest", "logs": "L" * 10001},
+        headers=OPERATOR
+    )
+    assert response.status_code == 422
+
+
+def test_metrics_length_is_limited():
+    response = client.post(
+        "/ai/analyze",
+        json={"incident": "SecurityTest", "metrics": "M" * 5001},
+        headers=OPERATOR
+    )
+    assert response.status_code == 422
+
+
+def test_alert_status_length_is_limited():
+    response = client.post(
+        "/ai/recommend-recovery",
+        json={"incident": "SecurityTest", "alert_status": "A" * 31},
+        headers=SERVICE
+    )
+    assert response.status_code == 422
+
+
+def test_recovery_action_length_is_limited():
+    response = client.post(
+        "/recovery/request",
+        json={
+            "incident": "SecurityTest",
+            "proposed_action": "A" * 101
+        },
+        headers=OPERATOR
+    )
+    assert response.status_code == 422
